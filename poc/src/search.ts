@@ -10,10 +10,13 @@ export interface SearchResult {
   content_hash: string;
 }
 
-// 提取显式指定：$name 或 /name
+// 显式指定：$name 可出现在句中；/name 只取句首或空白后的命令式 token，
+// 避免把 URL / 绝对路径 / 邮箱里的符号误判成显式技能名。
 function extractExplicit(query: string): string | null {
-  const m = query.match(/[$/]([\w-]+)/);
-  return m ? m[1].toLowerCase() : null;
+  const dollar = query.match(/(?<![a-zA-Z0-9])\$([a-zA-Z][\w-]*)/);
+  if (dollar) return dollar[1].toLowerCase();
+  const slash = query.match(/(?:^|\s)\/([a-zA-Z][\w-]*)(?![\w/-])/);
+  return slash ? slash[1].toLowerCase() : null;
 }
 
 function tokenize(s: string): string[] {
@@ -33,6 +36,47 @@ function cjkBigrams(s: string): Set<string> {
   return out;
 }
 
+const PATH_TOKEN_STOP = new Set(["skill", "skills", "md"]);
+
+// 显式名优先：完整名 > 目录名别名 > 前缀 > 词边界后缀；全部未命中返回空，不再退化到通用打分。
+function resolveExplicit(
+  index: SkillRecord[],
+  explicit: string
+): Array<{ s: SkillRecord; score: number; matched: string[] }> {
+  const names = (s: SkillRecord) => [s.name.toLowerCase(), ...s.aliases];
+  const tiers: Array<{ score: number; tag: string; match: (s: SkillRecord) => boolean }> = [
+    { score: 100, tag: "explicit", match: (s) => s.name.toLowerCase() === explicit },
+    { score: 95, tag: "explicit_alias", match: (s) => s.aliases.includes(explicit) },
+    {
+      score: 90,
+      tag: "explicit_prefix",
+      match: (s) => names(s).some((n) => n.startsWith(explicit)),
+    },
+    {
+      score: 85,
+      tag: "explicit_suffix",
+      match: (s) => names(s).some((n) => n.endsWith(`-${explicit}`)),
+    },
+  ];
+  for (const tier of tiers) {
+    const hits = index.filter(tier.match);
+    if (hits.length) return hits.map((s) => ({ s, score: tier.score, matched: [tier.tag] }));
+  }
+  return [];
+}
+
+function toResult(s: SkillRecord, score: number, matched: string[]): SearchResult {
+  return {
+    skill_id: s.skill_id,
+    name: s.name,
+    short_description: s.short_description,
+    library: s.library_id,
+    score: Math.min(1, score / 100),
+    matched_by: matched,
+    content_hash: s.content_hash,
+  };
+}
+
 // 阶段 0 确定性规则匹配：显式名 > 完整名 > 关键词/触发词 > 中文 bigram > 描述/路径。
 export function searchSkills(
   index: SkillRecord[],
@@ -41,6 +85,11 @@ export function searchSkills(
 ): SearchResult[] {
   const q = query.toLowerCase();
   const explicit = extractExplicit(query);
+  if (explicit) {
+    const hits = resolveExplicit(index, explicit);
+    if (hits.length === 0) return [];
+    return hits.slice(0, limit).map(({ s, score, matched }) => toResult(s, score, matched));
+  }
   const qTokens = new Set(tokenize(query));
   const qBigrams = cjkBigrams(query);
 
@@ -50,15 +99,6 @@ export function searchSkills(
       let score = 0;
       const matched: string[] = [];
 
-      if (explicit) {
-        if (explicit === name) {
-          score += 100;
-          matched.push("explicit");
-        } else if (name.startsWith(explicit) || explicit.startsWith(name)) {
-          score += 50;
-          matched.push("explicit_prefix");
-        }
-      }
       // 完整技能名出现在查询里（子串，兼容中文无分词）
       if (name.length > 1 && q.includes(name)) {
         score += 40;
@@ -94,7 +134,7 @@ export function searchSkills(
         matched.push("description");
       }
       // 路径片段
-      const pathToks = tokenize(s.relative_path);
+      const pathToks = tokenize(s.package_dir).filter((t) => !PATH_TOKEN_STOP.has(t));
       for (const t of qTokens) {
         if (pathToks.includes(t)) {
           score += 3;
@@ -115,13 +155,5 @@ export function searchSkills(
       a.s.skill_id.localeCompare(b.s.skill_id)
   );
 
-  return scored.slice(0, limit).map((x) => ({
-    skill_id: x.s.skill_id,
-    name: x.s.name,
-    short_description: x.s.short_description,
-    library: x.s.library_id,
-    score: Math.min(1, x.score / 100),
-    matched_by: x.matched,
-    content_hash: x.s.content_hash,
-  }));
+  return scored.slice(0, limit).map((x) => toResult(x.s, x.score, x.matched));
 }

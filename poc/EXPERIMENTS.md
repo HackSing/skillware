@@ -129,6 +129,21 @@ cd /Users/aiware/projects/dsh-buddy && claude mcp add skillware \
 - [ ] `include`/`exclude` 配置化（真实库混入 docs/outputs 等，当前靠点目录排除 + `SKILLWARE_EXCLUDE_DIRS`）。
 - [ ] 扩到 ≥50 条固定基准集，含未见过的自然表达，重测 Top-1/Top-5。
 
+### 检索 P0 修正（2026-10-24）
+
+库已从 58 增至 124 个技能（`SKILL.md` 139，排除目录后 124）；旧 9/9 基准的 3 条期望已失效：泛化演示文稿归 `huashu-design`（`ppt` 自述为仅显式 fallback）、invoice 实际 frontmatter 名为 `moneycube-invoice-skill`、`humanizer` 已不在库内。
+
+本次修两个确定性缺陷：
+
+- 显式 `$name` 解析：完整名 > 目录名别名 > 前缀 > 词边界后缀；未命中直接返回空（not_found），不再退化到通用打分。修复前 `$invoice-skill` 因 `SKILL.md` 的 `skill` 路径 token 给所有技能 +3，返回无关候选。
+- 路径打分改用 `package_dir` 并过滤 `skill/skills/md`，去掉 `SKILL.md` 带来的全员基线分；`/name` 只认句首或空白后的命令式 token，避免 URL/绝对路径误判。
+
+复测（124 技能库，`scripts/inspect.js`）：
+
+- `$ppt`、`/translator` Top-1 不变；`$invoice-skill` → `moneycube-invoice-skill` 0.95（`explicit_alias`）；`$humanizer` → 0 结果。
+- 隐式 `演示文稿`（huashu-design 0 命中）、`中文翻译`（translator 第 7）、`发票`（英文-only 元数据）仍未命中，归 P1（停用词/trigger/权重）与 P2（中文 triggers/别名）处理。
+- 基准 7/10（含 2 条显式契约用例）；`今天天气` 仍召回 3 条 0.07 噪声，待 P1 阈值。
+
 ---
 
 ## 实验 C — 激活有效性（Q3）— 🟡 P0 设施就绪（2026-08-16）

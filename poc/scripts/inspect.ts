@@ -12,16 +12,18 @@ function textOf(r: any): any {
   return JSON.parse(r.content[0].text);
 }
 
-// 隐式任务 → 期望命中的技能名（用于人工判断 Top-3 是否命中）
-const cases: Array<{ q: string; expect?: string }> = [
+// 2026-10-24 按 124 技能库校正期望：泛化演示文稿归 huashu-design；invoice 实际名
+// moneycube-invoice-skill（目录别名 invoice-skill）；humanizer 已不在库内，改为 not_found 断言。
+const cases: Array<{ q: string; expect?: string; expectMissing?: boolean }> = [
   { q: "$ppt", expect: "ppt" },
   { q: "/translator", expect: "translator" },
-  { q: "帮我做一个产品发布会的演示文稿", expect: "ppt" },
+  { q: "$invoice-skill", expect: "moneycube-invoice-skill" },
+  { q: "$humanizer", expectMissing: true },
+  { q: "帮我做一个产品发布会的演示文稿", expect: "huashu-design" },
   { q: "创建一个飞书云文档并写入内容", expect: "lark-doc" },
-  { q: "把这段 AI 生成的文字改得更像真人写的", expect: "humanizer" },
   { q: "给我的网站做一次 SEO 审计", expect: "seo-audit" },
   { q: "把这段中文翻译成英文", expect: "translator" },
-  { q: "识别这张发票上的信息", expect: "invoice-skill" },
+  { q: "识别这张发票上的信息", expect: "moneycube-invoice-skill" },
   { q: "抓取某个雪球博主的历史文章", expect: "xueqiu-blogger-archive" },
   { q: "今天北京天气怎么样", expect: undefined }, // 简单问题：期望无/低召回
 ];
@@ -48,7 +50,11 @@ async function main() {
     const parsed = textOf(r);
     const names: string[] = parsed.results.map((x: any) => x.name);
     let mark = "";
-    if (c.expect) {
+    if (c.expectMissing) {
+      total++;
+      if (names.length === 0) { hit++; mark = "✅ not_found"; }
+      else mark = `❌ 应无结果，返回 ${names.length}`;
+    } else if (c.expect) {
       total++;
       const rank = names.indexOf(c.expect);
       if (rank === 0) { hit++; mark = "✅ Top-1"; }
@@ -63,7 +69,7 @@ async function main() {
     }
     if (parsed.results.length === 0) console.log("    (no results)");
   }
-  console.log(`\n有期望的用例命中率(Top-3): ${hit}/${total}`);
+  console.log(`\n有期望的用例命中率(Top-3 / not_found): ${hit}/${total}`);
   await client.close();
 }
 

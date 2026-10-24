@@ -6,6 +6,7 @@ import { LIBRARY_ROOT, LIBRARY_ID, EXCLUDE_DIRS } from "./config.js";
 export interface SkillRecord {
   skill_id: string; // `${LIBRARY_ID}:${relative_path}`
   name: string;
+  aliases: string[]; // 目录名与 frontmatter name 不同时，作为显式调用的别名
   short_description: string;
   keywords: string[];
   library_id: string;
@@ -112,9 +113,12 @@ export function buildIndex(): SkillRecord[] {
     const relative_path = path.relative(LIBRARY_ROOT, abs);
     const dir = path.dirname(relative_path);
     const package_dir = dir === "." ? "" : dir;
+    const name = fm.name ?? path.basename(path.dirname(abs));
+    const dirName = path.basename(path.dirname(abs)).toLowerCase();
     records.push({
       skill_id: `${LIBRARY_ID}:${relative_path}`,
-      name: fm.name ?? path.basename(path.dirname(abs)),
+      name,
+      aliases: dirName && dirName !== name.toLowerCase() ? [dirName] : [],
       short_description: fm.description ?? "",
       keywords: fm.keywords ?? [],
       library_id: LIBRARY_ID,
