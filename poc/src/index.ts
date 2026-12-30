@@ -56,16 +56,18 @@ function parseScalar(inline: string, lines: string[], idx: number): string {
   return body.join(" ");
 }
 
-// 极简 frontmatter 解析：只取 name / description / keywords。夹具格式可控，MVP 不引入 YAML 依赖。
+// 极简 frontmatter 解析：只取 name / description / keywords / aliases。夹具格式可控，MVP 不引入 YAML 依赖。
 function parseFrontmatter(text: string): {
   name?: string;
   description?: string;
   keywords?: string[];
+  aliases?: string[];
 } {
-  const out: { name?: string; description?: string; keywords?: string[] } = {};
-  const m = text.match(/^---\s*\n([\s\S]*?)\n---/);
+  const out: { name?: string; description?: string; keywords?: string[]; aliases?: string[] } = {};
+  // 真实库存在 CRLF 与裸 CR 混用；裸 CR 会让 (.*)$ 在行中途断掉，统一归一化再解析。
+  const m = text.replace(/\r\n?/g, "\n").match(/^---\s*\n([\s\S]*?)\n---/);
   if (!m) return out;
-  const lines = m[1].split(/\r?\n/);
+  const lines = m[1].split("\n");
   for (let i = 0; i < lines.length; i++) {
     const kv = lines[i].match(/^([A-Za-z_][\w-]*):\s*(.*)$/);
     if (!kv) continue;
@@ -76,6 +78,8 @@ function parseFrontmatter(text: string): {
     // keywords 与 triggers 都是人工标注的触发词，合并利用（真实技能多用 triggers）
     else if (key === "keywords" || key === "triggers") {
       out.keywords = (out.keywords ?? []).concat(parseList(val, lines, i));
+    } else if (key === "aliases") {
+      out.aliases = (out.aliases ?? []).concat(parseList(val, lines, i));
     }
   }
   return out;
@@ -114,11 +118,18 @@ export function buildIndex(): SkillRecord[] {
     const dir = path.dirname(relative_path);
     const package_dir = dir === "." ? "" : dir;
     const name = fm.name ?? path.basename(path.dirname(abs));
+    const nameLower = name.toLowerCase();
     const dirName = path.basename(path.dirname(abs)).toLowerCase();
+    const aliasSet = new Set<string>();
+    if (dirName && dirName !== nameLower) aliasSet.add(dirName);
+    for (const a of fm.aliases ?? []) {
+      const al = a.toLowerCase();
+      if (al && al !== nameLower) aliasSet.add(al);
+    }
     records.push({
       skill_id: `${LIBRARY_ID}:${relative_path}`,
       name,
-      aliases: dirName && dirName !== name.toLowerCase() ? [dirName] : [],
+      aliases: [...aliasSet],
       short_description: fm.description ?? "",
       keywords: fm.keywords ?? [],
       library_id: LIBRARY_ID,
